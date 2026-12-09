@@ -33,8 +33,14 @@ def _sanitize_db_error(msg: Optional[str]) -> Optional[str]:
 
 
 # Create Async Engine for PostgreSQL with connection pooling
+# Serverless Postgres (Neon) suspends idle connections; pooled endpoints run PgBouncer,
+# which does not support asyncpg's prepared-statement cache.
+_connect_args = {"statement_cache_size": 0} if "-pooler" in settings.DATABASE_URL else {}
+
 engine: AsyncEngine = create_async_engine(
     settings.DATABASE_URL,
+    connect_args=_connect_args,
+    pool_recycle=300,
     echo=settings.DEBUG,
     pool_size=settings.DB_POOL_SIZE,
     max_overflow=settings.DB_MAX_OVERFLOW,

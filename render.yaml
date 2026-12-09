@@ -1,0 +1,36 @@
+# Render Blueprint: deploys the CIPHER AI API on the free plan.
+# Render dashboard > New > Blueprint > pick this repo.
+services:
+  - type: web
+    name: cypher-ai-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      # Your Cloudflare site address (comma-separate to allow more than one).
+      - key: CORS_ORIGINS
+        value: https://cypher-ai.prasannapunwatkar2901.workers.dev
+      # Paste your Neon (or Supabase) connection string when Render asks. Use as-is.
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      # Keep connections low for free-tier Postgres.
+      - key: DB_POOL_SIZE
+        value: "3"
+      - key: DB_MAX_OVERFLOW
+        value: "2"
+      # Optional: leave blank to skip. Features show "not connected" without them.
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ABUSEIPDB_API_KEY
+        sync: false
+      - key: VIRUSTOTAL_API_KEY
+        sync: false
