@@ -12,7 +12,7 @@ export type ScreenType =
 export interface IOCItem {
   id: string;
   value: string;
-  type: 'ipv4' | 'ipv6' | 'domain' | 'sha256' | 'md5' | 'url' | 'cve';
+  type: 'ipv4' | 'ipv6' | 'domain' | 'sha256' | 'sha1' | 'md5' | 'url' | 'cve';
   threatType: string;
   confidence: number; // 0 - 100
   severity: 'critical' | 'high' | 'medium' | 'low';
@@ -241,7 +241,7 @@ export interface InvestigationVerdict {
 }
 
 export interface ExtractedIndicator {
-  type: 'ipv4' | 'ipv6' | 'domain' | 'url' | 'sha256' | 'md5' | 'cve' | 'email';
+  type: 'ipv4' | 'ipv6' | 'domain' | 'url' | 'sha256' | 'sha1' | 'md5' | 'cve' | 'email';
   value: string;
   severity: 'critical' | 'high' | 'medium' | 'low';
 }
@@ -257,7 +257,12 @@ export interface AuditLogEntry {
     | 'TOOL_EXECUTED' 
     | 'DOCUMENT_UPLOADED' 
     | 'IOC_SAVED' 
-    | 'REPORT_GENERATED';
+    | 'IOC_REMOVED'
+    | 'CASE_CREATED'
+    | 'CASE_UPDATED'
+    | 'TARGET_REMOVED'
+    | 'REPORT_GENERATED'
+    | 'SETTINGS_CHANGED';
   actor: string;
   details: string;
   classification: 'TLP:CLEAR' | 'TLP:GREEN' | 'TLP:AMBER' | 'TLP:RED';
@@ -272,3 +277,61 @@ export interface ServiceHealthStatus {
   isSimulated?: boolean;
 }
 
+
+/* ---------------------------------------------------------------------------
+ * v2 console types
+ * ------------------------------------------------------------------------- */
+
+export interface EvidenceItem {
+  source: string;
+  status: 'ok' | 'not_configured' | 'unavailable' | 'not_applicable' | 'simulated';
+  summary: string;
+  signal: 'malicious' | 'suspicious' | 'neutral' | 'benign';
+  weight: number;
+  details?: Record<string, unknown>;
+  latency_ms?: number | null;
+}
+
+export interface InvestigationResult {
+  target: string;
+  type: string;
+  score: number;
+  threatLevel: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+  verdict: 'malicious' | 'suspicious' | 'benign' | 'unknown';
+  confidence: number;
+  sourcesAnswered: number;
+  riskFactors: string[];
+  evidence: EvidenceItem[];
+  /** live = real connectors on the backend; simulated = offline sample data */
+  mode: 'live' | 'simulated';
+  finishedAt: string;
+}
+
+export type InvestigationPhase = 'scope' | 'running' | 'done' | 'cancelled' | 'failed';
+
+export interface CopilotMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+  engine?: 'gemini' | 'local';
+  model?: string;
+  note?: string;
+  indicators?: ExtractedIndicator[];
+  investigation?: {
+    phase: InvestigationPhase;
+    target: string;
+    type: string;
+    result?: InvestigationResult;
+    error?: string;
+  };
+}
+
+export interface KnowledgeDoc {
+  id: string;
+  name: string;
+  size: number;
+  addedAt: string;
+  text: string;
+  indicators: ExtractedIndicator[];
+}

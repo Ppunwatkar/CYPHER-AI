@@ -5,9 +5,52 @@ Validates environment settings at startup using Pydantic Settings.
 
 import json
 from functools import lru_cache
-from typing import Any, List, Optional
+from typing import Annotated, Any, List, Optional
 from pydantic import field_validator, ValidationInfo, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+
+def _split_query(url: str):
+    base, _, query = url.partition("?")
+    params = [kv for kv in query.split("&") if kv]
+    return base, params
+
+
+def normalize_async_db_url(url: str) -> str:
+    """Accepts any hosted-Postgres URL (Neon, Supabase, Render) and returns an asyncpg URL.
+
+    - postgres:// and postgresql:// become postgresql+asyncpg://
+    - asyncpg rejects libpq options, so sslmode=require becomes ssl=require
+      and channel_binding is dropped.
+    """
+    url = url.strip()
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            url = "postgresql+asyncpg://" + url[len(prefix):]
+            break
+    if not url.startswith("postgresql+asyncpg://"):
+        return url
+    base, params = _split_query(url)
+    out = []
+    for kv in params:
+        key, _, val = kv.partition("=")
+        if key == "channel_binding":
+            continue
+        if key == "sslmode":
+            key = "ssl"
+        out.append(f"{key}={val}")
+    return base + ("?" + "&".join(out) if out else "")
+
+
+def to_sync_db_url(async_url: str) -> str:
+    """Converts the asyncpg URL to a psycopg URL for Alembic (ssl= becomes sslmode=)."""
+    url = async_url.replace("+asyncpg", "+psycopg")
+    base, params = _split_query(url)
+    out = []
+    for kv in params:
+        key, _, val = kv.partition("=")
+        out.append(f"sslmode={val}" if key == "ssl" else kv)
+    return base + ("?" + "&".join(out) if out else "")
 
 
 class Settings(BaseSettings):
@@ -30,7 +73,7 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
 
     # CORS Configuration
-    CORS_ORIGINS: List[str] = [
+    CORS_ORIGINS: Annotated[List[str], NoDecode] = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://localhost:5173",
@@ -47,6 +90,12 @@ class Settings(BaseSettings):
     # Primary PostgreSQL Connection URL
     # Must use asyncpg driver for async SQLAlchemy: postgresql+asyncpg://user:pass@host:port/dbname
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/cipher_db"
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_database_url(cls, value: Any) -> Any:
+        """Lets hosted providers' connection strings be pasted in unchanged."""
+        return normalize_async_db_url(value) if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def assemble_database_url(self) -> "Settings":
@@ -84,6 +133,23 @@ class Settings(BaseSettings):
 
     # Request & Timeout Controls
     REQUEST_TIMEOUT_SECONDS: int = 30
+
+    # AI Copilot (Google Gemini). Leave empty to use the built-in local analysis engine.
+    GEMINI_API_KEY: Optional[str] = None
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    COPILOT_RATE_LIMIT_PER_MINUTE: int = 20
+
+    # Threat-intelligence connectors. Each one is optional; unset keys are reported
+    # as "not configured" instead of being faked.
+    ABUSEIPDB_API_KEY: Optional[str] = None
+    VIRUSTOTAL_API_KEY: Optional[str] = None
+    OSINT_TIMEOUT_SECONDS: float = 8.0
+    OSINT_ENABLE_PUBLIC_SOURCES: bool = True  # Shodan InternetDB, RDAP, NVD (no key needed)
+
+    @property
+    def gemini_configured(self) -> bool:
+        key = (self.GEMINI_API_KEY or "").strip()
+        return bool(key) and key not in ("MY_GEMINI_API_KEY", "changeme")
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
@@ -135,10 +201,7 @@ class Settings(BaseSettings):
     @property
     def sync_database_url(self) -> str:
         """Returns a synchronous database URL for Alembic migrations."""
-        url = self.DATABASE_URL
-        if "+asyncpg" in url:
-            return url.replace("+asyncpg", "+psycopg")
-        return url
+        return to_sync_db_url(self.DATABASE_URL)
 
     @property
     def is_production(self) -> bool:

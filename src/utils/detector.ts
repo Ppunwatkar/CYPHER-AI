@@ -9,7 +9,20 @@ const SHA256_REGEX = /\b[a-fA-F0-9]{64}\b/g;
 const MD5_REGEX = /\b[a-fA-F0-9]{32}\b/g;
 const URL_REGEX = /\b(?:https?|hxxps?):\/\/[^\s<>"'{}|\\^`]+\b/gi;
 const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/g;
-const DOMAIN_REGEX = /\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+(?:com|net|org|io|dev|cloud|internal|corp|info|biz|co|cc|de|ru|cn|eu)\b/gi;
+const DOMAIN_REGEX = /\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+(?:com|net|org|io|dev|cloud|internal|corp|local|info|biz|co|cc|de|ru|su|cn|eu|uk|us|in|me|xyz|top|app|site|online|shop|live|club|link|click|win|tk|ml|ga|cf|gq|sh|ly|to|ws|onion|gov|edu|mil)\b/gi;
+const SHA1_REGEX = /\b[a-fA-F0-9]{40}\b/g;
+
+/** Undo common defanging: 1.2.3[.]4, hxxp://, example(.)com, [at] */
+export function refang(text: string): string {
+  return text
+    .replace(/\[\.\]|\(\.\)|\{\.\}/g, '.')
+    .replace(/\bhxxp(s?):\/\//gi, 'http$1://')
+    .replace(/\[:\]\/\//g, '://')
+    .replace(/\[(at|@)\]/gi, '@');
+}
+
+/** Anchored (non-global) test that is safe to call repeatedly. */
+const fullMatch = (re: RegExp, v: string) => new RegExp(`^(?:${re.source})$`, re.flags.replace('g', '')).test(v);
 
 /**
  * Normalizes an indicator string (strips protocol prefixes, port suffixes where appropriate, trims spaces)
@@ -18,8 +31,7 @@ export function normalizeTargetValue(raw: string): { normalized: string; type: S
   let cleaned = raw.trim();
   // Strip enclosing quotes or brackets (e.g. [.] or hxxp)
   cleaned = cleaned.replace(/^['"]+|['"]+$/g, '');
-  cleaned = cleaned.replace(/\[\.\]/g, '.');
-  cleaned = cleaned.replace(/^hxxp/i, 'http');
+  cleaned = refang(cleaned);
 
   // Check URL
   if (/^https?:\/\//i.test(cleaned)) {
@@ -32,7 +44,7 @@ export function normalizeTargetValue(raw: string): { normalized: string; type: S
   }
 
   // Check CIDR
-  if (CIDR_REGEX.test(cleaned)) {
+  if (fullMatch(CIDR_REGEX, cleaned)) {
     return { normalized: cleaned, type: 'cidr' };
   }
 
@@ -43,7 +55,7 @@ export function normalizeTargetValue(raw: string): { normalized: string; type: S
   }
 
   // Check IPv6
-  if (IPV6_REGEX.test(cleaned)) {
+  if (cleaned.includes(':') && fullMatch(IPV6_REGEX, cleaned)) {
     return { normalized: cleaned.toLowerCase(), type: 'ipv6' };
   }
 
@@ -51,7 +63,7 @@ export function normalizeTargetValue(raw: string): { normalized: string; type: S
   cleaned = cleaned.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
 
   // Check Domain
-  if (DOMAIN_REGEX.test(cleaned)) {
+  if (fullMatch(DOMAIN_REGEX, cleaned)) {
     return { normalized: cleaned.toLowerCase(), type: 'domain' };
   }
 
@@ -108,7 +120,8 @@ export function checkTargetDuplicate(value: string, existing: SecurityTarget[]):
 /**
  * Extract all indicators from a block of text
  */
-export function extractIndicatorsFromText(text: string): ExtractedIndicator[] {
+export function extractIndicatorsFromText(rawText: string): ExtractedIndicator[] {
+  const text = refang(rawText);
   const results: ExtractedIndicator[] = [];
   const seen = new Set<string>();
 
@@ -149,6 +162,14 @@ export function extractIndicatorsFromText(text: string): ExtractedIndicator[] {
   if (sha256Matches) {
     sha256Matches.forEach(h => add('sha256', h.toLowerCase(), 'critical'));
   }
+
+  // SHA1 / MD5 (skip substrings of longer hashes)
+  (text.match(SHA1_REGEX) ?? ([] as string[])).forEach(h => {
+    if (!results.some(r => r.value.includes(h.toLowerCase()))) add('sha1', h.toLowerCase(), 'high');
+  });
+  (text.match(MD5_REGEX) ?? ([] as string[])).forEach(h => {
+    if (!results.some(r => r.value.includes(h.toLowerCase()))) add('md5', h.toLowerCase(), 'high');
+  });
 
   // URLs
   const urlMatches = text.match(URL_REGEX);
